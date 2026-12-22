@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertOctagon,
   ArrowLeft,
@@ -8,15 +8,18 @@ import {
   ChevronRight,
   Clock,
   FileText,
+  Folder,
   Inbox,
   Mail,
   Pencil,
   RefreshCw,
+  Search,
   Send,
   Star,
   Tag,
   Trash2,
 } from "lucide-react";
+import { mailboxApi } from "@/api/mailbox.api";
 import ComposeModal from "./ComposeModal";
 
 export interface EmailMessage {
@@ -33,17 +36,37 @@ export interface EmailMessage {
   folder: string;
 }
 
-const FOLDERS = [
-  { id: "inbox", label: "Inbox", icon: Inbox, count: 4 },
-  { id: "starred", label: "Starred", icon: Star },
-  { id: "snoozed", label: "Snoozed", icon: Clock },
-  { id: "sent", label: "Sent", icon: Send },
-  { id: "drafts", label: "Drafts", icon: FileText, count: 2 },
-  { id: "important", label: "Important", icon: Tag },
-  { id: "all", label: "All Mail", icon: Mail },
-  { id: "spam", label: "Spam", icon: AlertOctagon },
-  { id: "bin", label: "Bin", icon: Trash2 },
+interface FolderItem {
+  id: string;
+  label: string;
+  count?: number;
+}
+
+const DEFAULT_FOLDERS: FolderItem[] = [
+  { id: "inbox", label: "Inbox", count: 4 },
+  { id: "starred", label: "Starred" },
+  { id: "snoozed", label: "Snoozed" },
+  { id: "sent", label: "Sent" },
+  { id: "drafts", label: "Drafts", count: 2 },
+  { id: "important", label: "Important" },
+  { id: "all", label: "All Mail" },
+  { id: "spam", label: "Spam" },
+  { id: "bin", label: "Bin" },
 ];
+
+function getFolderIcon(id: string) {
+  const key = id.toLowerCase();
+  if (key.includes("inbox")) return Inbox;
+  if (key.includes("star") || key.includes("flag")) return Star;
+  if (key.includes("snooze")) return Clock;
+  if (key.includes("sent")) return Send;
+  if (key.includes("draft")) return FileText;
+  if (key.includes("important")) return Tag;
+  if (key.includes("all")) return Mail;
+  if (key.includes("spam") || key.includes("junk")) return AlertOctagon;
+  if (key.includes("bin") || key.includes("trash")) return Trash2;
+  return Folder;
+}
 
 const INITIAL_MESSAGES: EmailMessage[] = [
   {
@@ -100,24 +123,228 @@ interface MailboxClientProps {
 }
 
 export default function MailboxClient({ userEmail }: MailboxClientProps) {
+  const [mailboxId, setMailboxId] = useState<string>("");
   const [messages, setMessages] = useState<EmailMessage[]>(INITIAL_MESSAGES);
+  const [emailsLoading, setEmailsLoading] = useState(false);
+  const [folders, setFolders] = useState<FolderItem[]>(DEFAULT_FOLDERS);
   const [activeFolder, setActiveFolder] = useState("inbox");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<{
+    bodyHtml?: string;
+    bodyText?: string;
+  } | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 5;
 
-  const visibleMessages = messages.filter((m) => {
+  const fetchEmails = async (id: string, folder: string) => {
+    if (!id) return;
+    setEmailsLoading(true);
+    try {
+      const apiEmails = await mailboxApi.getEmails(
+        id,
+        folder.toUpperCase(),
+        25
+      );
+      if (Array.isArray(apiEmails)) {
+        const mapped: EmailMessage[] = apiEmails.map(
+          (e: {
+            id?: string;
+            _id?: string;
+            uid?: string | number;
+            fromName?: string;
+            fromAddress?: string;
+            from?: string | { name?: string; address?: string };
+            sender?: string;
+            senderEmail?: string;
+            subject?: string;
+            snippet?: string;
+            preview?: string;
+            text?: string;
+            body?: string;
+            html?: string;
+            label?: string;
+            date?: string;
+            createdAt?: string;
+            time?: string;
+            isStarred?: boolean;
+            starred?: boolean;
+            isRead?: boolean;
+            unread?: boolean;
+          }, idx: number) => {
+            const fromObj = typeof e.from === "object" && e.from ? e.from : null;
+            const senderName =
+              e.fromName ||
+              fromObj?.name ||
+              (typeof e.from === "string" ? e.from : "") ||
+              e.sender ||
+              e.fromAddress ||
+              "Unknown";
+            const senderAddr =
+              e.fromAddress || fromObj?.address || e.senderEmail || "";
+            const rawDate = e.date || e.createdAt || e.time || "";
+            const formattedTime = rawDate
+              ? new Date(rawDate).toLocaleDateString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                })
+              : "";
+
+            return {
+              id: String(e.id || e._id || e.uid || idx),
+              sender: senderName,
+              senderEmail: senderAddr,
+              subject: e.subject || "(No Subject)",
+              preview: e.snippet || e.preview || e.text || "",
+              body: e.body || e.text || e.snippet || "",
+              label: e.label === "Personal" ? "Personal" : "Work",
+              time: formattedTime,
+              starred: Boolean(e.isStarred ?? e.starred),
+              unread: e.unread ?? (e.isRead === false),
+              folder: folder.toLowerCase(),
+            };
+          }
+        );
+        setMessages(mapped);
+      }
+    } catch {
+      // Keep existing messages on error
+    } finally {
+      setEmailsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const mailboxes = await mailboxApi.getMailboxes();
+        const id = mailboxes[0]?.id;
+        if (!id || !mounted) return;
+        setMailboxId(id);
+
+        const apiFolders = await mailboxApi.getFolders(id);
+        if (mounted && Array.isArray(apiFolders) && apiFolders.length > 0) {
+          const mapped: FolderItem[] = apiFolders.map(
+            (f: {
+              folder?: string;
+              id?: string;
+              path?: string;
+              name?: string;
+              label?: string;
+              unread?: number;
+              total?: number;
+              unseen?: number;
+              count?: number;
+              messages?: number;
+            }) => {
+              const rawName = f.folder || f.name || f.label || f.path || "Folder";
+              const formattedLabel =
+                rawName.charAt(0).toUpperCase() + rawName.slice(1).toLowerCase();
+              const unreadCount =
+                f.unread ?? f.unseen ?? f.count ?? f.messages;
+              return {
+                id: rawName.toLowerCase(),
+                label: formattedLabel,
+                count: unreadCount && unreadCount > 0 ? unreadCount : undefined,
+              };
+            }
+          );
+          const FOLDER_ORDER = ["inbox", "starred", "snoozed", "sent", "drafts", "important", "all", "spam", "trash", "bin"];
+          mapped.sort((a, b) => {
+            const ia = FOLDER_ORDER.indexOf(a.id);
+            const ib = FOLDER_ORDER.indexOf(b.id);
+            return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+          });
+          setFolders(mapped);
+          const hasInbox = mapped.some((m) => m.id === "inbox");
+          setActiveFolder(hasInbox ? "inbox" : mapped[0].id);
+        }
+      } catch {
+        // Keep default folders if API is unavailable
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (mailboxId) {
+      fetchEmails(mailboxId, activeFolder);
+    }
+  }, [mailboxId, activeFolder]);
+
+  const folderMessages = messages.filter((m) => {
     if (activeFolder === "all") return m.folder !== "bin";
     if (activeFolder === "starred") return m.starred && m.folder !== "bin";
     return m.folder === activeFolder;
   });
 
+  const filteredMessages = folderMessages.filter((m) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      m.sender.toLowerCase().includes(q) ||
+      m.senderEmail.toLowerCase().includes(q) ||
+      m.subject.toLowerCase().includes(q) ||
+      m.preview.toLowerCase().includes(q)
+    );
+  });
+
+  const totalPages = Math.max(1, Math.ceil(filteredMessages.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * PAGE_SIZE;
+  const visibleMessages = filteredMessages.slice(
+    startIndex,
+    startIndex + PAGE_SIZE
+  );
+
   const selectedMessage = messages.find((m) => m.id === selectedId) || null;
+
+  const handleSelectEmail = async (id: string) => {
+    setSelectedId(id);
+    setSelectedDetail(null);
+    setDetailLoading(true);
+    const target = messages.find((m) => m.id === id);
+    if (target?.unread) {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === id ? { ...m, unread: false } : m))
+      );
+      mailboxApi.updateEmail(id, { isRead: true }).catch(() => {});
+    }
+    try {
+      const detail = await mailboxApi.getEmailById(id, false);
+      if (detail) {
+        setSelectedDetail({
+          bodyHtml: detail.bodyHtml || detail.html || detail.body,
+          bodyText: detail.bodyText || detail.text || detail.snippet,
+        });
+      }
+    } catch {
+      // Fallback to list preview/body
+    } finally {
+      setDetailLoading(false);
+    }
+  };
 
   const toggleStar = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    const target = messages.find((m) => m.id === id);
+    const nextStarred = !target?.starred;
     setMessages((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, starred: !m.starred } : m))
+      prev.map((m) => (m.id === id ? { ...m, starred: nextStarred } : m))
     );
+    mailboxApi.updateEmail(id, { isStarred: nextStarred }).catch(() => {});
+  };
+
+  const handleDeleteEmail = async (id: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setMessages((prev) => prev.filter((m) => m.id !== id));
+    if (selectedId === id) setSelectedId(null);
+    mailboxApi.deleteEmail(id).catch(() => {});
   };
 
   const handleSend = (payload: {
@@ -155,8 +382,8 @@ export default function MailboxClient({ userEmail }: MailboxClientProps) {
         </button>
 
         <nav className="flex md:flex-col gap-1 overflow-x-auto md:overflow-visible">
-          {FOLDERS.map((folder) => {
-            const Icon = folder.icon;
+          {folders.map((folder) => {
+            const Icon = getFolderIcon(folder.id);
             const active = activeFolder === folder.id;
             return (
               <button
@@ -165,6 +392,7 @@ export default function MailboxClient({ userEmail }: MailboxClientProps) {
                 onClick={() => {
                   setActiveFolder(folder.id);
                   setSelectedId(null);
+                  setCurrentPage(1);
                 }}
                 className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
                   active
@@ -200,9 +428,19 @@ export default function MailboxClient({ userEmail }: MailboxClientProps) {
                 <ArrowLeft className="h-4 w-4" />
                 <span>Back to {activeFolder}</span>
               </button>
-              <span className="text-xs text-slate-400">
-                {selectedMessage.time}
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-slate-400">
+                  {selectedMessage.time}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteEmail(selectedMessage.id)}
+                  aria-label="Delete email"
+                  className="rounded-lg border border-red-500/30 bg-red-500/10 p-1.5 text-red-300 hover:border-red-500/60 hover:text-red-200 transition-colors"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
             <div className="mt-4">
@@ -226,14 +464,28 @@ export default function MailboxClient({ userEmail }: MailboxClientProps) {
               </p>
             </div>
 
-            <div className="mt-5 flex-1 whitespace-pre-line rounded-xl border border-white/10 bg-[#121622]/70 p-4 text-xs sm:text-sm leading-relaxed text-slate-200">
-              {selectedMessage.body}
+            <div className="mt-5 flex-1 rounded-xl border border-white/10 bg-[#121622]/70 p-4 text-xs sm:text-sm leading-relaxed text-slate-200 overflow-auto">
+              {detailLoading ? (
+                <div className="flex items-center gap-2 text-slate-400">
+                  <RefreshCw className="h-4 w-4 animate-spin text-[#CCFF00]" />
+                  <span>Loading email content...</span>
+                </div>
+              ) : selectedDetail?.bodyHtml ? (
+                <div
+                  className="prose prose-invert max-w-none text-xs sm:text-sm"
+                  dangerouslySetInnerHTML={{ __html: selectedDetail.bodyHtml }}
+                />
+              ) : (
+                <div className="whitespace-pre-line">
+                  {selectedDetail?.bodyText || selectedMessage.body}
+                </div>
+              )}
             </div>
           </div>
         ) : (
           <>
             {/* List Toolbar */}
-            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3 text-xs text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3 text-xs text-slate-300">
               <div className="flex items-center gap-3">
                 <input
                   type="checkbox"
@@ -242,27 +494,72 @@ export default function MailboxClient({ userEmail }: MailboxClientProps) {
                 />
                 <button
                   type="button"
+                  onClick={() => fetchEmails(mailboxId, activeFolder)}
                   aria-label="Refresh"
                   className="p-1 text-slate-400 hover:text-white transition-colors"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" />
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${
+                      emailsLoading ? "animate-spin text-[#CCFF00]" : ""
+                    }`}
+                  />
                 </button>
                 <span className="font-medium text-white">
-                  All Messages ({visibleMessages.length})
+                  All Messages ({filteredMessages.length})
                 </span>
               </div>
 
-              <div className="flex items-center gap-2 text-slate-400">
-                <span>
-                  1-{visibleMessages.length} of {visibleMessages.length}
-                </span>
-                <ChevronLeft className="h-4 w-4" />
-                <ChevronRight className="h-4 w-4" />
+              <div className="flex items-center gap-3">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    placeholder="Search emails..."
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className="w-40 sm:w-52 rounded-lg border border-white/10 bg-[#141824] py-1.5 pl-8 pr-2.5 text-xs text-white placeholder-slate-500 focus:border-[#2563EB] focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex items-center gap-1.5 text-slate-400">
+                  <span>
+                    {filteredMessages.length === 0
+                      ? "0-0 of 0"
+                      : `${startIndex + 1}-${Math.min(
+                          startIndex + PAGE_SIZE,
+                          filteredMessages.length
+                        )} of ${filteredMessages.length}`}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    aria-label="Previous page"
+                    className="rounded p-1 hover:bg-white/10 hover:text-white disabled:opacity-40 disabled:pointer-events-none"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() =>
+                      setCurrentPage((p) => Math.min(totalPages, p + 1))
+                    }
+                    aria-label="Next page"
+                    className="rounded p-1 hover:bg-white/10 hover:text-white disabled:opacity-40 disabled:pointer-events-none"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Email Rows */}
-            <div className="divide-y divide-white/10">
+            {/* Email Rows with Horizontal Scroll */}
+            <div className="overflow-x-auto">
+              <div className="min-w-[540px] divide-y divide-white/10">
               {visibleMessages.length === 0 ? (
                 <div className="py-16 text-center text-xs text-slate-400">
                   No messages in this folder.
@@ -271,7 +568,7 @@ export default function MailboxClient({ userEmail }: MailboxClientProps) {
                 visibleMessages.map((msg) => (
                   <div
                     key={msg.id}
-                    onClick={() => setSelectedId(msg.id)}
+                    onClick={() => handleSelectEmail(msg.id)}
                     className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.03] cursor-pointer transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -323,10 +620,19 @@ export default function MailboxClient({ userEmail }: MailboxClientProps) {
                       <span className="w-16 text-right text-[11px] text-slate-400">
                         {msg.time}
                       </span>
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteEmail(msg.id, e)}
+                        aria-label="Delete email"
+                        className="rounded p-1 text-slate-500 hover:text-red-400 transition-colors"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
                 ))
               )}
+              </div>
             </div>
           </>
         )}

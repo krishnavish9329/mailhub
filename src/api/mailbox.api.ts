@@ -48,4 +48,46 @@ export const mailboxApi = {
     const { data } = await api.delete(`/mailboxes/${mailboxId}`);
     return data;
   },
+
+  getFolders: async (mailboxId: string) => {
+    const { data } = await api.get(`/mailboxes/${mailboxId}/folders`);
+    return Array.isArray(data) ? data : data?.data || data?.folders || [];
+  },
+
+  getEmails: async (
+    mailboxId: string,
+    folder: string = "INBOX",
+    limit: number = 25
+  ) => {
+    const { data } = await api.get(`/mailboxes/${mailboxId}/emails`, {
+      params: { limit, folder },
+    });
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data?.data?.items)) return data.data.items;
+    if (Array.isArray(data?.data)) return data.data;
+    return data?.items || data?.emails || data?.messages || [];
+  },
+
+  getEmailById: async (
+    emailId: string,
+    blockRemoteImages: boolean = false
+  ) => {
+    const { data } = await api.get(`/emails/${emailId}`, {
+      params: { blockRemoteImages },
+    });
+    return data?.data || data;
+  },
+
+  updateEmail: async (
+    emailId: string,
+    payload: { isRead?: boolean; isStarred?: boolean }
+  ) => {
+    const { data } = await api.patch(`/emails/${emailId}`, payload);
+    return data;
+  },
+
+  deleteEmail: async (emailId: string) => {
+    const { data } = await api.delete(`/emails/${emailId}`);
+    return data;
+  },
 };

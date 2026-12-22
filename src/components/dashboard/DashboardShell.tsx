@@ -39,7 +39,7 @@ export default function DashboardShell({
       <div className="relative z-10 flex-1 flex flex-col min-w-0">
         <DashboardNavbar title={title} subtitle={subtitle} />
 
-        <main className="flex-1 overflow-y-auto px-5 sm:px-8 py-5 flex items-start lg:items-center justify-center">
+        <main className="flex-1 overflow-y-auto px-5 sm:px-8 py-5 flex items-start justify-center">
           <div className="w-full max-w-[1040px]">{children}</div>
         </main>
       </div>

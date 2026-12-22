@@ -281,14 +281,15 @@ export default function ConnectGmailForm({
             )}
 
             <div className="mt-5 flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setVerifyModalOpen(false)}
-                className="flex-1 rounded-xl border border-white/15 bg-white/[0.03] py-2.5 text-xs font-semibold text-slate-300 hover:border-white/30 hover:text-white transition-colors"
-              >
-                {verified ? "DONE" : "LATER"}
-              </button>
-              {!verified && (
+              {verified ? (
+                <button
+                  type="button"
+                  onClick={() => setVerifyModalOpen(false)}
+                  className="flex-1 rounded-xl border border-white/15 bg-white/[0.03] py-2.5 text-xs font-semibold text-slate-300 hover:border-white/30 hover:text-white transition-colors"
+                >
+                  DONE
+                </button>
+              ) : (
                 <button
                   type="button"
                   disabled={verifying}
